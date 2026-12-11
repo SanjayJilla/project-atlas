@@ -1,0 +1,17 @@
+# Level 2 Answers
+
+**1. Black Box Design**
+I used a single `handover.md` in `candidate/black-box/`. The task says a new teammate or a fresh AI chat with no context should be able to use it, and Markdown is easy for both a person and an LLM to read. I split it into verified facts, outdated or false claims, incidents, active rules and next steps. Every line cites its source, such as a record ID or a file name, so a reader can check it themselves.
+
+**2. Contradictions Caught**
+First, `01_shift_alpha_log.md` claimed that `baffle_main` has a top height of `0.28 m` and that lifting the TCP to `z = 0.36 m` is always enough to clear any central barrier. I checked it against `04_maintenance_change_order.txt` (`MC-412`) and `scenarios/public/obstacle_barrier.json`, and the real barrier height (`equipment_barrier` / upgraded `baffle_main`) is `0.42 m`, so the `z = 0.36 m` figure was outdated.
+Second, `02_experiment_speed_cap.json` (`REC-02`) and `05_shift_beta_contradiction.md` claimed the safe maximum `speedScale` is `0.80` (and `05_shift_beta_contradiction.md` also blamed IK accuracy for a Station A grasp failure). I checked them against `packages/robot-model/index.js` and `06_raw_fault_trace.json` (`REC-06`) and found that `ROBOT_MODEL.timing.maxSpeedScale` is `1.0` (only `1.2` was rejected) and the Station A failure was `GRIPPER_SLIP_FAULT` on attempt #1 while IK landed within `dXY = 9.4 mm` (well inside `graspRadiusXY = 0.032 m`). I trusted the code and the raw trace over the shift notes, because the notes were written by people who guessed without checking the source.
+
+**3. Optimization Hypothesis & Result**
+I saw that my controller spent a lot of commands and time on route planning for `efficiency_corridor`. Every move costs 0.15 s of overhead, and my first route used three moves on the pick side where one would do. I made these changes in `candidate/controller/mission_controller.py`: tried the direct route first (`yield [[tx, ty, tz]]`), skipped the redundant initial `open_gripper()` when the gripper is already open, shortened the hover (`0.08 m`, with `0.05 m` fallback), removed the upward retreat after release in `place()`, and raised `SPEED` to `0.8`.
+Before: simTime 11.36 s, 13 commands, 11.24 rad joint movement, 2.21 m path.
+After: simTime 7.61 s (7.6059 s), 9 commands, 9.55 rad (9.5457 rad), 1.86 m (1.8589 m).
+
+**4. Trade-Offs & Continuity**
+The trade-off is that lower cruise heights (`0.25 m`, `0.30 m`) and a smaller hover (`0.08 m` / `0.05 m`) leave less vertical margin above obstacles and omit the post-release retreat, so I kept swept `check_collision` checks on every route leg (starting at `12 mm` safety margin) and kept release clearance at `10 mm` (`RELEASE_CLEARANCE = 0.010`), well under the `45 mm` limit. I did not skip any safety check to save time.
+For continuity, I tested `candidate/black-box/handover.md` with a zero-context agent given only that file and asked it for the robot limits, the three debunked claims, the `REC-06` fault recovery, and which files to edit vs. leave untouched. It returned all limits (`speedScale` `[0.05, 1.0]`, `32 mm`/`28 mm` grasp envelope, `< 45 mm` release limit, `0.42 m` barrier, `0.15 s` move overhead), all three contradicted claims, and the exact files and open items without reading any other file.
